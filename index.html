@@ -263,7 +263,11 @@ img{max-width:100%}
   <section aria-labelledby="hGasto">
     <p class="label" id="hGasto">Gasto no mês</p>
     <p class="big num" id="totGasto"></p>
-    <dl class="ledger num">
+    <div class="pair" id="soloPair">
+      <div><p class="label">Recebido</p><p class="v num" id="soloRec"></p></div>
+      <div><p class="label">Sobrou</p><p class="v num" id="soloSobra"></p></div>
+    </div>
+    <dl class="ledger num" id="ledger">
       <div><dt id="lgPrevLabel">Saldo do mês anterior</dt><dd id="lgPrev"></dd></div>
       <div><dt>Recebido no mês</dt><dd id="totRec"></dd></div>
       <div><dt>Gasto no mês</dt><dd id="lgGasto"></dd></div>
@@ -660,7 +664,10 @@ catch(e){ fs = initializeFirestore(fbApp, {}); }
 
     $('totGasto').replaceChildren(bigMoney(totG));
     // carry-over: everything received minus everything spent before this month, recomputed from the entries every time
-    const carry = saldoAntes(state.ym, l=>inView(l));
+    $('soloPair').hidden = juntos; $('ledger').hidden = !juntos; $('lgMes').hidden = !juntos;
+    $('soloRec').textContent = BRL.format(totR);
+    const ss=$('soloSobra'); ss.textContent = BRL.format(sobra); ss.className='v num '+(sobra>=0?'pos':'neg');
+    const carry = juntos ? saldoAntes(state.ym, l=>inView(l)) : 0;
     const saldo = carry + sobra;
     const signed = v => (v<0?'− ':'+ ')+BRL.format(Math.abs(v));
     const prevYm = idxYm(ymIdx(state.ym)-1);
