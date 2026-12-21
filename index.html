@@ -420,6 +420,7 @@ img{max-width:100%}
       </form>
       <ul class="mgr" id="mgr"></ul>
       <p class="hint" id="mgrHint">Remover uma categoria não apaga os gastos antigos dela. Eles continuam no histórico com o mesmo nome.</p>
+      <button type="button" class="ghost" id="backupBtn">Baixar backup dos dados</button>
       <div class="acct"><span id="acct"></span><button type="button" class="link-btn" id="logout">Sair</button></div>
     </div>
   </div>
@@ -456,7 +457,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
          signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentSingleTabManager, collection, doc, setDoc, deleteDoc,
-         onSnapshot, getDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+         onSnapshot, getDoc, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyAXrnoFtrsQeLU7HJF9DMNShQ12B76rShw",
@@ -1117,6 +1118,28 @@ catch(e){ fs = initializeFirestore(fbApp, {}); }
     try{ const c=await createUserWithEmailAndPassword(auth, email, $('lPass').value); await sendEmailVerification(c.user); }catch(err){ $('loginErr').textContent=errMsg(err); } };
   $('vDone').onclick=async()=>{ const u=auth.currentUser; if(!u) return; await u.reload(); if(u.emailVerified){ await u.getIdToken(true); enter(u); } else $('loginErr').textContent='Ainda não aparece como confirmado. Abra o link do e-mail e tente de novo.'; };
   $('vResend').onclick=async()=>{ try{ await sendEmailVerification(auth.currentUser); toast('E-mail reenviado'); }catch(e){ $('loginErr').textContent=errMsg(e); } };
+  $('backupBtn').onclick=async()=>{
+    const btn=$('backupBtn'); btn.disabled=true; btn.textContent='Preparando backup…';
+    try{
+      const out={app:'Cofrinho', exportadoEm:new Date().toISOString(), online:navigator.onLine, colecoes:{}};
+      for(const c of ['lancamentos','categorias','cartoes','planos','config']){
+        const snap=await getDocs(collection(fs,c));
+        out.colecoes[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
+      }
+      const nome='cofrinho-backup-'+today()+'.json';
+      const blob=new Blob([JSON.stringify(out,null,2)],{type:'application/json'});
+      const file=new File([blob],nome,{type:'application/json'});
+      if(navigator.canShare && navigator.canShare({files:[file]})){
+        try{ await navigator.share({files:[file], title:nome}); }catch(e){ if(e && e.name!=='AbortError') throw e; }
+      } else {
+        const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=nome; document.body.append(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+      }
+      const n=out.colecoes.lancamentos.length;
+      toast(`Backup pronto: ${n} lançamentos`+(navigator.onLine?'':' (sem internet: pode faltar algo recente)'));
+    }catch(e){ toast('Não consegui gerar o backup. Tente de novo com internet.'); }
+    finally{ btn.disabled=false; btn.textContent='Baixar backup dos dados'; }
+  };
   $('logout').onclick=async()=>{ unsubscribe(); hide('catLayer'); await signOut(auth); };
 
   function enter(u){
