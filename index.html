@@ -1104,6 +1104,7 @@ function openNovo(existing, opts={}){
     const extraNote=h('p',{class:'hint'}, isEdit&&existing.fixoId ? 'Este recebimento veio de um fixo.' : 'Entra como extra. Salário fixo fica em Fixos.');
     function paintTipo(){ gastoOnly.forEach(e=>e.hidden=d.tipo!=='gasto'); parcRow.hidden = d.tipo!=='gasto' || isEdit || !!opts.desejo; extraNote.hidden=d.tipo!=='receita'; contaRow.hidden=d.tipo!=='receita'; ondeLabel.textContent = d.tipo==='gasto'?'Onde':'De onde veio'; onde.placeholder = d.tipo==='gasto'?'Ex.: Pão de Açúcar':'Ex.: Freela do site'; paintParc(); drawShort(); fillSug(); }
     const save=h('button',{type:'submit',class:'primary'}, isEdit?'Salvar alterações':'Lançar');
+    const choice=h('div',{style:'display:flex;flex-direction:column;gap:10px'}); choice.hidden=true;
     const form=h('form',{novalidate:true,style:'display:flex;flex-direction:column;gap:18px',onsubmit:async e=>{
       e.preventDefault(); err.textContent='';
       const v=parseValor(valor.value), ondeV=onde.value.trim(), dt=data.value||today();
@@ -1113,12 +1114,28 @@ function openNovo(existing, opts={}){
       const base={ tipo:d.tipo, pessoa:d.pessoa, onde:ondeV };
       if(d.tipo==='receita' && (d.conta || !isEdit)) base.conta = d.conta || d.pessoa;
       if(d.tipo==='gasto'){ base.categoriaId=d.categoriaId; base.categoriaNome=d.categoriaNome||catName(d); if(d.pagamentoId){ base.pagamentoId=d.pagamentoId; base.pagamentoNome=d.pagamentoNome||payName(d); } if(d.escopoSet) base.escopo=d.escopoSet; }
+      /* Installments: ask whether the change is for this one only or this and the next ones */
+      const proximas = serie && existing.grupoId ? S.lanc.filter(l=>l.grupoId===existing.grupoId && (l.parcela||0)>(existing.parcela||0)) : [];
+      if(proximas.length && !d.aplicar){
+        save.hidden=true;
+        choice.replaceChildren(
+          h('p',{class:'hint',style:'margin:0'}, `Aplicar a mudança só nesta parcela ou também nas ${proximas.length} seguintes (até a ${existing.totalParcelas}ª)? A data das outras não muda.`),
+          h('button',{type:'button',class:'primary',onclick:()=>{ d.aplicar='proximas'; form.requestSubmit(); }}, `Esta e as próximas (${proximas.length+1} parcelas)`),
+          h('button',{type:'button',class:'ghost',onclick:()=>{ d.aplicar='esta'; form.requestSubmit(); }}, 'Só esta parcela'));
+        choice.hidden=false; return;
+      }
       save.disabled=true;
       if(isEdit){
         const keep={}; ['parcela','totalParcelas','grupoId','fixoId','fixoMes','conta'].forEach(k=>{ if(existing[k]!=null && base[k]==null) keep[k]=existing[k]; });
         if(d.tipo==='gasto' && existing.escopo && !d.escopoSet) delete base.escopo;
         await store.put('lancamentos', existing.id, {...base, ...keep, valor:v, data:dt, criadoEm:existing.criadoEm||Date.now()});
-        toast('Lançamento atualizado');
+        if(d.aplicar==='proximas' && proximas.length){
+          /* Only what changed goes to the next installments; their dates and numbers stay. */
+          const novo={...base, valor:v}, mud={};
+          ['pessoa','onde','categoriaId','categoriaNome','pagamentoId','pagamentoNome','escopo','valor'].forEach(k=>{ if(novo[k]!==undefined && novo[k]!==existing[k]) mud[k]=novo[k]; });
+          if(Object.keys(mud).length) proximas.forEach(l=>store.patch('lancamentos', l.id, mud));
+          toast(Object.keys(mud).length ? `${proximas.length+1} parcelas atualizadas` : 'Lançamento atualizado');
+        } else toast('Lançamento atualizado');
       } else if(d.tipo==='gasto' && d.parcelas>1){
         const n=d.parcelas, grupoId=uid(), vals=splitValues(v,n,d.modo), now=Date.now();
         for(let i=0;i<n;i++) store.put('lancamentos', uid(), {...base, valor:vals[i], data:addMonths(dt,i), parcela:i+1, totalParcelas:n, grupoId, criadoEm:now+i});
@@ -1153,8 +1170,8 @@ function openNovo(existing, opts={}){
       payRow,
       h('label',{style:'display:block'}, h('span',{class:'field-label'},'Dia'), data),
       parcRow, repRow, extraNote,
-      serie && h('p',{class:'hint'}, `Parcela ${existing.parcela} de ${existing.totalParcelas}. O que você mudar aqui vale só para esta parcela.`),
-      err, save);
+      serie && h('p',{class:'hint'}, `Parcela ${existing.parcela} de ${existing.totalParcelas}. Ao salvar, você escolhe se a mudança vale só para ela ou também para as próximas.`),
+      err, save, choice);
     paintTipo(); paintEscopo();
     const out=[form];
     if(isEdit){

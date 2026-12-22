@@ -1,5 +1,5 @@
 // Cofrinho service worker: the app opens offline. Page = network first (to get updates), everything else = cache first.
-const VERSION = 'cofrinho-v12';
+const VERSION = 'cofrinho-v13';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
