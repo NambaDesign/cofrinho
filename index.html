@@ -363,7 +363,7 @@ function icon(name, size=20, sw=2){ const s=document.createElementNS(SVGNS,'svg'
 const savedWho = lsGet('fin2.who');
 const savedView = lsGet('fin2.view');
 const S = {
-  lanc:[], cats:[], cards:[], plans:[], fixos:[], desejos:[], catTipo:{}, saldos:{}, cartaoInfo:{},
+  lanc:[], cats:[], cards:[], plans:[], fixos:[], desejos:[], catTipo:{}, saldos:{}, cartaoInfo:{}, pagas:{},
   view: ['resumo','lanc','analise','planos'].includes(savedView) ? savedView : savedView==='fixos' ? 'lanc' : 'resumo',
   who: ['pedro','rafa','casa'].includes(savedWho) ? savedWho : 'pedro',
   ym: curYM(), calDia: +today().slice(8), calModo: 'dia', filtro: 'todos', catFiltro: null,
@@ -388,6 +388,7 @@ function subscribe(){
       refresh();
     }, onDbErr));
   }
+  unsubs.push(onSnapshot(collection(fs,'faturasPagas'), s=>{ const m={}; s.docs.forEach(d=>m[d.id]=d.data()); S.pagas=m; refresh(); }, onDbErr));
   unsubs.push(onSnapshot(collection(fs,'cartaoInfo'), s=>{ const m={}; s.docs.forEach(d=>m[d.id]=d.data()); S.cartaoInfo=m; refresh(); }, onDbErr));
   unsubs.push(onSnapshot(collection(fs,'saldos'), s=>{ const m={}; s.docs.forEach(d=>m[d.id]=d.data()); S.saldos=m; refresh(); }, onDbErr));
   unsubs.push(onSnapshot(collection(fs,'catTipo'), s=>{ const m={}; s.docs.forEach(d=>m[d.id]=d.data()); S.catTipo=m; refresh(); }, onDbErr));
@@ -496,10 +497,12 @@ function faturasAPagar(p){
     out[k].total+=l.valor;
   }
   const lista=Object.values(out).sort((a,b)=>a.vence.localeCompare(b.vence) || a.card.apelido.localeCompare(b.card.apelido));
-  lista.forEach(f=>f.fechada = f.fecha<=hoje);
+  lista.forEach(f=>{ f.fechada = f.fecha<=hoje; f.id = f.card.id+'_'+f.fecha; f.paga = !!S.pagas[f.id]; });
+  /* A paid invoice already left the bank: it no longer adds to "deveria ter" nor to the total to pay. */
+  const abertas=lista.filter(f=>!f.paga);
   /* For the bank line: only what the app has already subtracted (dated up to today) */
-  const descontado=sum(lista.flatMap(f=>f.itens).filter(l=>l.data<=hoje));
-  return { lista, total:sum(lista,f=>f.total), descontado, semData:[...semData].map(id=>S.cards.find(c=>c.id===id)) };
+  const descontado=sum(abertas.flatMap(f=>f.itens).filter(l=>l.data<=hoje));
+  return { lista, total:sum(abertas,f=>f.total), descontado, semData:[...semData].map(id=>S.cards.find(c=>c.id===id)) };
 }
 function saldoAteHoje(p){
   const ym=curYM(), hoje=today();
@@ -946,7 +949,7 @@ function blocoHoje(saldoFim, p){
     h('div',{class:'row num small'}, h('span',{class:'muted'},'Previsto no fim do mês'), h('span',null, signed(saldoFim))),
     h('div',{style:'background:var(--bg);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;margin-top:4px'},
       h('div',{class:'row num'}, h('span',{style:'font-weight:500'}, p ? 'Na sua conta do banco deveria ter' : 'Na conta do banco deveria ter'), h('b',{style:'font-weight:650;font-size:17px'}, (banco<0?'− ':'')+brl(Math.abs(banco)))),
-      h('span',{class:'xs muted'}, fat.descontado>0 ? `Saldo até hoje + ${brl0(fat.descontado)} das faturas que ainda não foram pagas. Se o banco mostrar outro valor, falta lançar ou corrigir algo.` : 'Igual ao saldo até hoje: não há fatura de cartão para pagar. Se o banco mostrar outro valor, falta lançar ou corrigir algo.'),
+      h('span',{class:'xs muted'}, fat.descontado>0 ? `Saldo até hoje + ${brl0(fat.descontado)} das faturas que ainda não foram pagas. Se o banco mostrar outro valor, falta lançar ou corrigir algo.` : 'Igual ao saldo até hoje: nenhuma compra no cartão está esperando a fatura ser paga. Se o banco mostrar outro valor, falta lançar ou corrigir algo.'),
       fat.semData.length>0 && h('span',{class:'xs warn'}, `Sem datas: ${fat.semData.map(c=>c.apelido).join(', ')}. Coloque fechamento e vencimento em Ajustes › Cartões para essas compras entrarem na conta.`)));
 }
 function quadroFaturas(p){
@@ -961,8 +964,10 @@ function quadroFaturas(p){
   box.append(h('div',{class:'catlist'}, fat.lista.map(f=>{
     const dv=Math.round((parseDate(f.vence)-parseDate(hoje))/864e5);
     const quando = dv===0 ? 'vence hoje' : dv===1 ? 'vence amanhã' : `vence ${+f.vence.slice(8)}/${f.vence.slice(5,7)}`;
-    const sub = (f.fechada ? 'fechada · ' : `em aberto, fecha ${+f.fecha.slice(8)}/${f.fecha.slice(5,7)} · `) + quando;
-    return catRow(p ? f.card.apelido : `${f.card.apelido} · ${NOMES[f.card.pessoa]}`, brl(f.total), sub, f.fechada && dv<=3, ()=>openFatura(f));
+    const sub = f.paga ? `paga · venceria ${+f.vence.slice(8)}/${f.vence.slice(5,7)}` : (f.fechada ? 'fechada · ' : `em aberto, fecha ${+f.fecha.slice(8)}/${f.fecha.slice(5,7)} · `) + quando;
+    const row=catRow(p ? f.card.apelido : `${f.card.apelido} · ${NOMES[f.card.pessoa]}`, brl(f.total), sub, !f.paga && f.fechada && dv<=3, ()=>openFatura(f));
+    if(f.paga){ row.style.opacity='.55'; row.querySelector('.cn .xs').prepend(icon('check',12,2.6), ' '); row.querySelector('.cn .xs').className='xs pos'; }
+    return row;
   })));
   box.append(h('span',{class:'xs muted'},'Soma as compras feitas no cartão e as parcelas que caem em cada fatura. Não lance o pagamento da fatura como gasto: as compras já foram descontadas.'));
   return box;
@@ -1428,7 +1433,13 @@ function openFatura(f){
     return [
       h('div',{class:'row num'}, h('span',{class:'muted small'}, `${f.fechada?'Fechada':'Em aberto'} · fecha ${+f.fecha.slice(8)}/${f.fecha.slice(5,7)} · vence ${+f.vence.slice(8)}/${f.vence.slice(5,7)}`), h('b',{style:'font-family:var(--display);font-size:22px;font-weight:650'}, brl(f.total))),
       h('span',{class:'xs muted',style:'margin-top:-12px'}, `${its.length} ${its.length===1?'item':'itens'}, contando as parcelas que caem nesta fatura. Compare com a fatura do banco para achar o que falta.`),
-      h('div',{class:'group'}, its.map(l=>{ const row=entryRow(l,{dia:true}); row.addEventListener('click',()=>closeSheet(),{capture:true}); return row; }))
+      f.paga
+        ? h('div',{class:'alert',style:'background:#0F2A1D'}, h('span',{class:'ico',style:'background:var(--pos);color:#06210F'}, icon('check',20,2.6)), h('span',{style:'display:flex;flex-direction:column;gap:2px'}, h('b',{style:'font-weight:600;font-size:15px'},'Fatura paga'), h('span',{class:'small',style:'color:#BDE8CF'}, 'Já saiu do total a pagar e da conta do banco.')))
+        : f.fechada
+          ? h('button',{type:'button',class:'primary',onclick:()=>{ S.pagas[f.id]={valor:f.total, pagaEm:today(), criadoEm:Date.now()}; store.put('faturasPagas', f.id, S.pagas[f.id]); closeSheet(); render(); toast(`Fatura ${f.card.apelido} de ${brl(f.total)} paga`); }}, 'Já paguei esta fatura')
+          : h('p',{class:'hint'}, `Esta fatura ainda está aberta: fecha dia ${+f.fecha.slice(8)}/${f.fecha.slice(5,7)}. Depois de fechar, aparece o botão para marcar como paga.`),
+      h('div',{class:'group'}, its.map(l=>{ const row=entryRow(l,{dia:true}); row.addEventListener('click',()=>closeSheet(),{capture:true}); return row; })),
+      f.paga && h('button',{type:'button',class:'danger',onclick:()=>{ delete S.pagas[f.id]; store.del('faturasPagas', f.id); closeSheet(); render(); toast('Fatura voltou para a lista a pagar'); }}, 'Desmarcar: ainda não paguei')
     ];
   });
 }
@@ -1497,7 +1508,7 @@ async function baixarBackup(e){
   const btn=e.currentTarget; btn.disabled=true; btn.textContent='Preparando backup…';
   try{
     const out={app:'Cofrinho', exportadoEm:new Date().toISOString(), online:navigator.onLine, colecoes:{}};
-    for(const c of ['lancamentos','categorias','cartoes','planos','config','fixos','desejos','catTipo','saldos','cartaoInfo']){
+    for(const c of ['lancamentos','categorias','cartoes','planos','config','fixos','desejos','catTipo','saldos','cartaoInfo','faturasPagas']){
       const snap=await getDocs(collection(fs,c)); out.colecoes[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
     }
     const nome='cofrinho-backup-'+today()+'.json';
@@ -1555,7 +1566,7 @@ function enter(u){
 }
 getRedirectResult(auth).catch(e=>{ $('loginErr').textContent=errMsg(e); });
 onAuthStateChanged(auth, u=>{
-  if(!u){ unsubscribe(); S.lanc=[]; S.cats=[]; S.cards=[]; S.plans=[]; S.fixos=[]; S.desejos=[]; S.catTipo={}; S.saldos={}; S.cartaoInfo={}; render(); showLogin(); return; }
+  if(!u){ unsubscribe(); S.lanc=[]; S.cats=[]; S.cards=[]; S.plans=[]; S.fixos=[]; S.desejos=[]; S.catTipo={}; S.saldos={}; S.cartaoInfo={}; S.pagas={}; render(); showLogin(); return; }
   const email=(u.email||'').toLowerCase();
   if(!PESSOAS[email]){ signOut(auth); showLogin(`A conta ${email} não tem acesso ao Cofrinho.`); return; }
   if(!u.emailVerified){ $('login').hidden=false; loginPane('verify'); $('verifyMsg').textContent=`Enviamos um link de confirmação para ${email}. Abra o e-mail, toque no link e volte aqui.`; return; }
