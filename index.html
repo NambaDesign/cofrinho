@@ -105,6 +105,16 @@ a{color:var(--accent-text);text-decoration:none}
 .list > *{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid #1F1F1F;text-align:left;width:100%}
 .list > *:last-child{border-bottom:0}
 
+/* Category list (tappable rows, minimal) */
+.catlist{display:flex;flex-direction:column}
+.catrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 2px;border-bottom:1px solid #1F1F1F;width:100%;text-align:left}
+.catrow:last-child{border-bottom:0}
+.catrow .cn{display:flex;flex-direction:column;gap:2px;min-width:0}
+.catrow .cn b{font-weight:500;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.catrow .cv{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--faint)}
+.catrow .cv b{color:var(--ink);font-weight:600;font-size:15px}
+.sheet .item{background:var(--bg)}
+.chip.on{border-color:var(--accent);background:var(--accent-soft)}
 /* Calendar */
 .cal{background:var(--surface);border-radius:18px;padding:10px 8px 8px}
 .cal .wk,.cal .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}
@@ -345,7 +355,7 @@ function svg(tag, attrs, ...kids){ const e=document.createElementNS(SVGNS,tag); 
 const ICONS = {
   chev:'<path d="m15 18-6-6 6-6"/>', chevR:'<path d="m9 18 6-6-6-6"/>', up:'<path d="m6 15 6-6 6 6"/>', down:'<path d="m6 9 6 6 6-6"/>',
   check:'<path d="M20 6 9 17l-5-5"/>', gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-  x:'<path d="M18 6 6 18M6 6l12 12"/>', alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>'
+  x:'<path d="M18 6 6 18M6 6l12 12"/>', filter:'<path d="M3 5h18M6 12h12M10 19h4"/>', alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>'
 };
 function icon(name, size=20, sw=2){ const s=document.createElementNS(SVGNS,'svg'); s.setAttribute('width',size); s.setAttribute('height',size); s.setAttribute('viewBox','0 0 24 24'); s.setAttribute('fill','none'); s.setAttribute('stroke','currentColor'); s.setAttribute('stroke-width',sw); s.setAttribute('stroke-linecap','round'); s.setAttribute('stroke-linejoin','round'); s.setAttribute('aria-hidden','true'); s.innerHTML=ICONS[name]; return s; }
 
@@ -356,7 +366,7 @@ const S = {
   lanc:[], cats:[], cards:[], plans:[], fixos:[], desejos:[], catTipo:{}, saldos:{},
   view: ['resumo','lanc','analise','planos','fixos'].includes(savedView) ? savedView : 'resumo',
   who: ['pedro','rafa','casa'].includes(savedWho) ? savedWho : 'pedro',
-  ym: curYM(), calDia: +today().slice(8), calModo: 'dia', filtro: 'todos',
+  ym: curYM(), calDia: +today().slice(8), calModo: 'dia', filtro: 'todos', catFiltro: null,
   me: 'pedro', lastPessoa: lsGet('fin.pessoa')==='rafa' ? 'rafa' : 'pedro', ready:false
 };
 
@@ -619,7 +629,7 @@ function viewPessoa(p){
   const rows=r.pess.rows.filter(x=>x.real>0).sort((a,b)=>b.real-a.real);
   out.push(h('section',{class:'group'},
     h('div',{class:'row'}, h('h2',{class:'h2'},'Seus gastos pessoais'), h('button',{class:'linkbtn small',type:'button',onclick:()=>{S.filtro='gastos'; S.calModo='mes'; go('lanc');}},'Ver todos')),
-    rows.length ? rows.map((x,i)=>h('div',{class:'row num',style:'font-size:14px;padding:4px 0'}, h('span',null, h('span',{class:'dot',style:`background:${COLORS[i%COLORS.length]}`}), x.nome), h('span',null, brl(x.real), x.media!=null && h('span',{class:'faint xs'},'  média '+brl0(x.media)))))
+    rows.length ? h('div',{class:'catlist'}, rows.map(x=>catRow(x.nome, brl(x.real), x.media!=null ? 'média '+brl0(x.media) : null, false, ()=>openCategoria(x.key, x.nome, filtroPessoal(p), ym, NOMES[p]))))
       : h('p',{class:'empty'}, 'Nenhum gasto pessoal neste mês.')));
   return out;
 }
@@ -639,21 +649,16 @@ function viewCasa(){
   const totalDonut=sum(rows,r=>r.prev);
   const fracMes = ym===cur ? (+today().slice(8))/daysIn(ym) : 1;
   const out=[...headerResumo()];
-  out.push(h('section',{class:'donut-wrap'},
-    donut(rows.map(r=>({v:r.prev})), totalDonut, [past?'total':'previsto', brl0(past?cs.real:cs.prev).replace('R$ ','')]),
+  out.push(h('section',{class:'card'},
     h('div',{style:'display:flex;flex-direction:column;gap:6px;min-width:0'},
       h('p',{class:'label'},'Gastos da casa'),
       h('p',{class:'mid num'}, brl0(cs.real)),
       h('span',{class:'small muted'}, past ? 'gasto em '+mesNome(ym) : (cs.temMedia ? `gastos até hoje, de ~${brl0(cs.prev)} previstos pela média dos últimos meses` : 'gastos até hoje. A previsão aparece depois do primeiro mês completo.')))));
-  out.push(h('section',{class:'group',style:'gap:14px'}, rows.length ? rows.map((r,i)=>{
-    const base = r.prev||r.real||1, pct=Math.min(100, r.real/base*100);
+  out.push(h('section',{class:'group'}, h('h2',{class:'h2'},'Por categoria'), rows.length ? h('div',{class:'catlist'}, rows.map(r=>{
     const ritmo = !past && ym===cur && r.media && r.real/r.media > fracMes+0.1 && r.real/r.media>0.3;
-    return h('div',{style:'display:flex;flex-direction:column;gap:6px'},
-      h('div',{class:'row num',style:'font-size:14px'}, h('span',null, h('span',{class:'dot',style:`background:${COLORS[i%COLORS.length]}`}), r.nome),
-        h('span',{class:'nowrap'}, h('b',{class:ritmo?'warn':'',style:'font-weight:600'}, brl0(r.real)), r.media!=null && !past ? h('span',{class:'faint'},' / '+brl0(r.prev).replace('R$ ','')) : null)),
-      h('div',{class:'track thin'}, h('i',{style:`width:${pct}%;background:${COLORS[i%COLORS.length]}`})),
-      ritmo && h('span',{class:'xs warn'}, `Acima do ritmo: ${Math.round(r.real/r.media*100)}% da média gasto em ${Math.round(fracMes*100)}% do mês`));
-  }) : h('p',{class:'empty'},'Nenhum gasto da casa neste mês.')));
+    const sub = ritmo ? `acima do ritmo: ${Math.round(r.real/r.media*100)}% da média em ${Math.round(fracMes*100)}% do mês` : (r.media!=null && !past ? 'previsto '+brl0(r.prev) : null);
+    return catRow(r.nome, brl(r.real), sub, ritmo, ()=>openCategoria(r.key, r.nome, filtroCasa, ym, 'Casa'));
+  })) : h('p',{class:'empty'},'Nenhum gasto da casa neste mês.')));
   const rp=resumoPessoa('pedro',ym), rr=resumoPessoa('rafa',ym);
   out.push(h('section',{class:'card'},
     h('h2',{class:'h2'},'Parte de cada um'),
@@ -680,7 +685,8 @@ function viewCasa(){
 /* ---- Lançamentos ---- */
 function viewLanc(){
   const ym=S.ym, items=doMes(ym);
-  const passa = l => S.filtro==='todos' || (S.filtro==='gastos'&&l.tipo==='gasto') || (S.filtro==='ganhos'&&l.tipo==='receita') || (S.filtro==='parcelas'&&l.totalParcelas>1);
+  const passaCat = l => !S.catFiltro || (l.tipo==='gasto' && catKey(l)===S.catFiltro.key);
+  const passa = l => passaCat(l) && (S.filtro==='todos' || (S.filtro==='gastos'&&l.tipo==='gasto') || (S.filtro==='ganhos'&&l.tipo==='receita') || (S.filtro==='parcelas'&&l.totalParcelas>1));
   const vis=items.filter(passa);
   const first=parseDate(ym+'-01').getDay(), n=daysIn(ym), isCur=ym===curYM(), hoje=+today().slice(8);
   if(S.calDia>n) S.calDia=n;
@@ -689,7 +695,7 @@ function viewLanc(){
     const has=vis.some(l=>+l.data.slice(8)===d), sel=S.calModo==='dia'&&d===S.calDia;
     days.push(h('button',{type:'button',class:'d'+(has?' has':'')+(sel?' sel':'')+(isCur&&d===hoje?' today':''),'aria-label':`Dia ${d}`+(has?', com lançamentos':''),'aria-pressed':String(sel),onclick:()=>{S.calDia=d; S.calModo='dia'; render();}}, h('span',{class:'num'},d), h('i')));
   }
-  const gastoMes=sum(items.filter(isGasto));
+  const gastoMes=sum((S.catFiltro?vis:items).filter(isGasto));
   const out=[
     h('div',{class:'hdr'}, h('h1',{class:'title'},'Lançamentos'),
       h('div',{class:'seg sm',style:'width:150px'}, h('button',{type:'button','aria-pressed':String(S.calModo==='dia'),onclick:()=>{S.calModo='dia'; render();}},'Dia'), h('button',{type:'button','aria-pressed':String(S.calModo==='mes'),onclick:()=>{S.calModo='mes'; render();}},'Mês'))),
@@ -699,9 +705,13 @@ function viewLanc(){
         h('span',{class:'xs muted num nowrap',style:'padding-right:6px'},'gasto '+brl0(gastoMes))),
       h('div',{class:'wk','aria-hidden':'true'}, 'DSTQQSS'.split('').map(c=>h('span',null,c))),
       h('div',{class:'days'}, days)),
-    h('div',{class:'filters',role:'group','aria-label':'Filtrar'}, [['todos','Todos'],['gastos','Gastos'],['ganhos','Ganhos'],['parcelas','Parcelas']].map(([id,nome])=>
+    h('div',{class:'filters',role:'group','aria-label':'Filtrar'},
+      h('button',{class:'chip sm'+(S.catFiltro?' on':''),type:'button','aria-label':'Filtrar por categoria',style:'display:flex;align-items:center;gap:6px',onclick:openFiltroCat}, icon('filter',16), S.catFiltro ? S.catFiltro.nome : 'Categoria'),
+      S.catFiltro && h('button',{class:'chip sm',type:'button','aria-label':'Tirar filtro de categoria',style:'display:grid;place-items:center;padding:7px 9px',onclick:()=>{S.catFiltro=null; render();}}, icon('x',14)),
+      [['todos','Todos'],['gastos','Gastos'],['ganhos','Ganhos'],['parcelas','Parcelas']].map(([id,nome])=>
       h('button',{class:'chip sm',type:'button','aria-pressed':String(S.filtro===id),onclick:()=>{S.filtro=id; render();}}, nome)))
   ];
+  if(S.catFiltro){ const tot=sum(vis.filter(isGasto)); out.push(h('div',{class:'row num small',style:'margin-top:-6px'}, h('span',{class:'muted'}, `${vis.length} ${vis.length===1?'lançamento':'lançamentos'} em ${S.catFiltro.nome}${S.calModo==='dia'?' neste dia':' no mês'}`), h('b',null, brl(tot)))); }
   const dias = S.calModo==='dia' ? [S.calDia] : [...new Set(vis.map(l=>+l.data.slice(8)))].sort((a,b)=>b-a);
   const groups=dias.map(d=>{
     const its=vis.filter(l=>+l.data.slice(8)===d).sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0));
@@ -870,6 +880,11 @@ function viewFixos(){
   out.push(h('button',{class:'linkbtn',type:'button',style:'align-self:flex-start',onclick:()=>openFixo(null)},'+ Novo fixo'));
   if(encerrados.length) out.push(h('section',{class:'group',style:'gap:8px'}, h('div',{class:'ghead'}, h('span',null,'Encerrados')), h('div',{class:'list'}, encerrados.map(row))));
   return out;
+}
+function catRow(nome, valor, sub, warn, onclick){
+  return h('button',{type:'button',class:'catrow',onclick},
+    h('span',{class:'cn'}, h('b',null,nome), sub && h('span',{class:'xs '+(warn?'warn':'muted')}, sub)),
+    h('span',{class:'cv num'}, h('b',{class:warn?'warn':''}, valor), icon('chevR',16)));
 }
 const addDays = (s,n) => { const d=parseDate(s); d.setDate(d.getDate()+n); return iso(d); };
 
@@ -1219,6 +1234,35 @@ function openPlano(p){
     ];
     if(isEdit) out.push(h('button',{type:'button',class:'danger',onclick:e=>{ if(e.currentTarget.dataset.armed){ store.del('planos', p.id); closeSheet(); toast('Meta apagada'); } else { e.currentTarget.dataset.armed='1'; e.currentTarget.textContent='Toque de novo para apagar'; } }}, 'Apagar meta'));
     return out;
+  });
+}
+
+/* ---- Lançamentos de uma categoria (do Resumo) ---- */
+function openCategoria(key, nome, filt, ym, quem){
+  openSheet(nome, ()=>{
+    const its=doMes(ym).filter(l=>filt(l) && catKey(l)===key).sort((a,b)=>b.data.localeCompare(a.data) || (b.criadoEm||0)-(a.criadoEm||0));
+    const tot=sum(its), med=media(l=>filt(l)&&catKey(l)===key, ()=>'x');
+    return [
+      h('div',{class:'row num'}, h('span',{class:'muted small'}, `${quem} · ${mesNome(ym)} · ${its.length} ${its.length===1?'lançamento':'lançamentos'}`), h('b',{style:'font-family:var(--display);font-size:22px;font-weight:650'}, brl(tot))),
+      med && med.total>0 && h('span',{class:'xs muted',style:'margin-top:-12px'}, `média dos últimos meses: ${brl0(med.total)}`),
+      its.length ? h('div',{class:'group'}, its.map(l=>{ const row=entryRow(l,{dia:true}); row.addEventListener('click',()=>{ closeSheet(); }, {capture:true}); return row; })) : h('p',{class:'empty'},'Nada nesta categoria neste mês.'),
+      h('button',{type:'button',class:'ghost',onclick:()=>{ S.catFiltro={key, nome}; S.filtro='todos'; S.calModo='mes'; closeSheet(); go('lanc'); }}, 'Ver em Lançamentos')
+    ];
+  });
+}
+/* ---- Filtro de categoria em Lançamentos ---- */
+function openFiltroCat(){
+  openSheet('Filtrar por categoria', ()=>{
+    const cont={}, nomes={};
+    doMes(S.ym).filter(isGasto).forEach(l=>{ const k=catKey(l); cont[k]=(cont[k]||0)+1; nomes[k]=catName(l); });
+    S.cats.forEach(c=>{ const k=c.nome.trim().toLowerCase(); if(!nomes[k]) nomes[k]=c.nome; });
+    const keys=Object.keys(nomes).sort((a,b)=>(cont[b]||0)-(cont[a]||0) || nomes[a].localeCompare(nomes[b],'pt-BR'));
+    return [
+      h('p',{class:'hint'}, 'Mostra só os gastos da categoria escolhida, de Pedro e Rafa. O número é quantos lançamentos ela tem em '+mesNome(S.ym)+'.'),
+      h('div',{class:'chips'},
+        h('button',{type:'button',class:'chip','aria-pressed':String(!S.catFiltro),onclick:()=>{ S.catFiltro=null; closeSheet(); render(); }}, 'Todas'),
+        keys.map(k=>h('button',{type:'button',class:'chip','aria-pressed':String(!!S.catFiltro&&S.catFiltro.key===k),onclick:()=>{ S.catFiltro={key:k, nome:nomes[k]}; if(S.filtro==='ganhos') S.filtro='todos'; closeSheet(); render(); }}, nomes[k], h('small',null, cont[k]||0))))
+    ];
   });
 }
 
