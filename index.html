@@ -458,11 +458,15 @@ function mesesCompletos(){
   return out.slice(-3);
 }
 /* A month can be "recomeçado": its starting balance is typed by hand and earlier months stop counting. Nothing is deleted. */
-const resetDe = ym => { const ks=Object.keys(S.saldos).filter(k=>k<=ym && S.saldos[k] && typeof S.saldos[k].valor==='number').sort(); return ks.length ? ks[ks.length-1] : null; };
-function saldoAntes(ym){
-  const r=resetDe(ym);
-  let s = r ? S.saldos[r].valor : 0; const first = r || primeiroMes();
-  for(let m=first; m<ym; m=addYm(m,1)) for(const l of doMes(m)) s += l.tipo==='receita' ? l.valor : -l.valor;
+/* Keys: 'YYYY-MM' for the couple (Casa), 'YYYY-MM_pedro' / 'YYYY-MM_rafa' for each one's own account. */
+/* Whose bank account an entry moves: income can land in the other one's account; expenses leave the account of who paid. */
+const contaDe = l => l.tipo==='receita' ? (l.conta||l.pessoa) : l.pessoa;
+const saldoKey = (ym, p) => p ? ym+'_'+p : ym;
+const resetDe = (ym, p) => { const ks=Object.keys(S.saldos).filter(k=>{ const [m,who]=k.split('_'); return (p ? who===p : !who) && m<=ym && S.saldos[k] && typeof S.saldos[k].valor==='number'; }).sort(); return ks.length ? ks[ks.length-1].slice(0,7) : null; };
+function saldoAntes(ym, p){
+  const r=resetDe(ym, p);
+  let s = r ? S.saldos[saldoKey(r,p)].valor : 0; const first = r || primeiroMes();
+  for(let m=first; m<ym; m=addYm(m,1)) for(const l of doMes(m)) if(!p || contaDe(l)===p) s += l.tipo==='receita' ? l.valor : -l.valor;
   return Math.round(s*100)/100;
 }
 
@@ -478,12 +482,12 @@ function faturaDe(data, info){
   return { fecha, vence: vYm+'-'+pad(Math.min(info.vence, daysIn(vYm))) };
 }
 /* Card purchases made up to today, grouped into invoices not yet due */
-function faturasAPagar(){
+function faturasAPagar(p){
   const hoje=today(), out={}, semData=new Set();
   /* Installments are saved on the month they fall in, so a later one can already be on the open invoice: count it too. */
   const itens=S.lanc.concat(fixosDoMes(curYM())).filter(l=>l.tipo==='gasto' && l.pagamentoId && l.pagamentoId!=='dinheiro' && l.data && (l.data<=hoje || l.totalParcelas>1));
   for(const l of itens){
-    const card=S.cards.find(c=>c.id===l.pagamentoId); if(!card) continue;
+    const card=S.cards.find(c=>c.id===l.pagamentoId); if(!card || (p && card.pessoa!==p)) continue;
     const info=cardInfo(card.id); if(!info){ if(l.data<=hoje) semData.add(card.id); continue; }
     const f=faturaDe(l.data, info); if(f.vence<hoje) continue;
     if(l.data>hoje && f.fecha>faturaDe(hoje, info).fecha) continue;
@@ -497,9 +501,9 @@ function faturasAPagar(){
   const descontado=sum(lista.flatMap(f=>f.itens).filter(l=>l.data<=hoje));
   return { lista, total:sum(lista,f=>f.total), descontado, semData:[...semData].map(id=>S.cards.find(c=>c.id===id)) };
 }
-function saldoAteHoje(){
+function saldoAteHoje(p){
   const ym=curYM(), hoje=today();
-  return saldoAntes(ym) + sum(doMes(ym).filter(l=>l.data<=hoje), l=>l.tipo==='receita'?l.valor:-l.valor);
+  return saldoAntes(ym, p) + sum(doMes(ym).filter(l=>l.data<=hoje && (!p || contaDe(l)===p)), l=>l.tipo==='receita'?l.valor:-l.valor);
 }
 
 /* Averages of the last complete months (up to 3). key(l) groups; ateDia limits to the same point of the month. */
@@ -596,7 +600,7 @@ function entryMeta(l, opts={}){
   const parts=[];
   if(opts.dia) parts.push(diaTxt(l.data));
   if(l.tipo==='gasto') parts.push(catName(l), escopo(l)==='casa'?'casa':NOMES[l.pessoa]);
-  else parts.push(NOMES[l.pessoa], l.fixoId ? 'fixo' : temFixoRec(l.pessoa, ymOf(l.data)) ? 'extra' : null);
+  else parts.push(NOMES[l.pessoa], l.fixoId ? 'fixo' : temFixoRec(l.pessoa, ymOf(l.data)) ? 'extra' : null, l.conta && l.conta!==l.pessoa ? 'caiu na conta de '+NOMES[l.conta] : null);
   if(l.tipo==='gasto' && payName(l)) parts.push(payName(l));
   if(l.aConfirmar) parts.push('valor a confirmar');
   return parts.filter(Boolean).join(' · ');
@@ -663,6 +667,15 @@ function viewPessoa(p){
   const out=[...headerResumo(), hero, conta];
   const top=desejoTopo();
   if(!past && ym===curYM() && top && top.cabe && (top.d.dono===p)) out.push(alertDesejo(top.d));
+  if(ym===curYM()){
+    const k=saldoKey(ym,p), fimMes=saldoAntes(ym,p)+sum(doMes(ym).filter(l=>contaDe(l)===p), l=>l.tipo==='receita'?l.valor:-l.valor);
+    out.push(h('section',{class:'card'},
+      h('h2',{class:'h2'},'Sua conta'),
+      S.saldos[k] && h('div',{class:'row num small'}, h('span',{class:'muted'},'Saldo inicial ', h('span',{class:'tag fx'},'recomeçado')), h('span',null, signed(S.saldos[k].valor))),
+      blocoHoje(fimMes, p),
+      h('button',{type:'button',class:'linkbtn small',style:'align-self:flex-start;padding:4px 0 0',onclick:()=>openSaldo(ym,p)}, S.saldos[k] ? 'Mudar o seu saldo inicial' : 'Recomeçar o seu saldo em '+mesNome(ym))));
+    out.push(quadroFaturas(p));
+  }
   const rows=r.pess.rows.filter(x=>x.real>0).sort((a,b)=>b.real-a.real);
   out.push(h('section',{class:'group'},
     h('div',{class:'row'}, h('h2',{class:'h2'},'Seus gastos pessoais'), h('button',{class:'linkbtn small',type:'button',onclick:()=>{S.filtro='gastos'; S.calModo='mes'; go('lanc');}},'Ver todos')),
@@ -714,6 +727,7 @@ function viewCasa(){
     h('div',{class:'sep'}),
     ym===cur ? blocoHoje(saldo) : h('div',{class:'row num'}, h('span',{style:'font-weight:500'}, past?'Saldo no fim do mês':'Saldo previsto'), h('b',{class:saldo>=0?'pos':'warn',style:'font-family:var(--display);font-weight:650;font-size:22px'}, (saldo<0?'− ':'')+brl(Math.abs(saldo)))),
     h('button',{type:'button',class:'linkbtn small',style:'align-self:flex-start;padding:4px 0 0',onclick:()=>openSaldo(ym)}, S.saldos[ym] ? 'Mudar o saldo inicial' : 'Recomeçar o saldo em '+mesNome(ym))));
+  if(ym===cur) out.push(h('span',{class:'xs muted',style:'margin-top:-8px'},'Os dois juntos. A conta e os cartões de cada um ficam nas abas Pedro e Rafa.'));
   if(ym===cur) out.push(quadroFaturas());
   const top=desejoTopo();
   if(ym===cur && top && top.cabe && (top.d.dono||'casa')==='casa') out.splice(3,0,alertDesejo(top.d));
@@ -923,30 +937,31 @@ function viewFixos(){
   if(encerrados.length) out.push(h('section',{class:'group',style:'gap:8px'}, h('div',{class:'ghead'}, h('span',null,'Encerrados')), h('div',{class:'list'}, encerrados.map(row))));
   return out;
 }
-function blocoHoje(saldoFim){
-  const hoje=saldoAteHoje(), fat=faturasAPagar(), banco=hoje+fat.descontado;
+function blocoHoje(saldoFim, p){
+  const hoje=saldoAteHoje(p), fat=faturasAPagar(p), banco=hoje+fat.descontado;
   const money=(v,big)=>h('b',{class:v>=0?'pos':'warn',style:big?'font-family:var(--display);font-weight:650;font-size:22px':'font-weight:600'}, (v<0?'− ':'')+brl(Math.abs(v)));
   return h('div',{style:'display:flex;flex-direction:column;gap:10px'},
     h('div',{class:'row num'}, h('span',{style:'font-weight:500'},'Saldo até hoje'), money(hoje,true)),
     h('div',{class:'row num small'}, h('span',{class:'muted'},'Previsto no fim do mês'), h('span',null, signed(saldoFim))),
     h('div',{style:'background:var(--bg);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;margin-top:4px'},
-      h('div',{class:'row num'}, h('span',{style:'font-weight:500'},'Na conta do banco deveria ter'), h('b',{style:'font-weight:650;font-size:17px'}, (banco<0?'− ':'')+brl(Math.abs(banco)))),
+      h('div',{class:'row num'}, h('span',{style:'font-weight:500'}, p ? 'Na sua conta do banco deveria ter' : 'Na conta do banco deveria ter'), h('b',{style:'font-weight:650;font-size:17px'}, (banco<0?'− ':'')+brl(Math.abs(banco)))),
       h('span',{class:'xs muted'}, fat.descontado>0 ? `Saldo até hoje + ${brl0(fat.descontado)} das faturas que ainda não foram pagas. Se o banco mostrar outro valor, falta lançar ou corrigir algo.` : 'Igual ao saldo até hoje: não há fatura de cartão para pagar. Se o banco mostrar outro valor, falta lançar ou corrigir algo.'),
       fat.semData.length>0 && h('span',{class:'xs warn'}, `Sem datas: ${fat.semData.map(c=>c.apelido).join(', ')}. Coloque fechamento e vencimento em Ajustes › Cartões para essas compras entrarem na conta.`)));
 }
-function quadroFaturas(){
-  const fat=faturasAPagar(), hoje=today();
-  const box=h('section',{class:'card'}, h('div',{class:'row'}, h('h2',{class:'h2'},'Faturas a pagar'), h('b',{class:'num'}, brl(fat.total))));
+function quadroFaturas(p){
+  const fat=faturasAPagar(p), hoje=today(), meus=S.cards.filter(c=>!p || c.pessoa===p);
+  const box=h('section',{class:'card'}, h('div',{class:'row'}, h('h2',{class:'h2'}, p ? 'Suas faturas a pagar' : 'Faturas a pagar'), h('b',{class:'num'}, brl(fat.total))));
   if(!fat.lista.length){
-    box.append(h('p',{class:'empty small'}, S.cards.length && !S.cards.some(c=>cardInfo(c.id)) ? 'Coloque o dia de fechamento e de vencimento de cada cartão em Ajustes › Cartões.' : 'Nenhuma fatura em aberto.'));
-    if(S.cards.length && !S.cards.some(c=>cardInfo(c.id))) box.append(h('button',{type:'button',class:'linkbtn small',style:'align-self:flex-start',onclick:()=>{ AJ.kind='cards'; openAjustes(); }},'Abrir Ajustes'));
+    const faltaData = meus.length && !meus.some(c=>cardInfo(c.id));
+    box.append(h('p',{class:'empty small'}, !meus.length ? 'Nenhum cartão cadastrado. Adicione em Ajustes › Cartões.' : faltaData ? 'Coloque o dia de fechamento e de vencimento de cada cartão em Ajustes › Cartões.' : 'Nenhuma fatura em aberto.'));
+    if(!meus.length || faltaData) box.append(h('button',{type:'button',class:'linkbtn small',style:'align-self:flex-start',onclick:()=>{ AJ.kind='cards'; openAjustes(); }},'Abrir Ajustes'));
     return box;
   }
   box.append(h('div',{class:'catlist'}, fat.lista.map(f=>{
     const dv=Math.round((parseDate(f.vence)-parseDate(hoje))/864e5);
     const quando = dv===0 ? 'vence hoje' : dv===1 ? 'vence amanhã' : `vence ${+f.vence.slice(8)}/${f.vence.slice(5,7)}`;
     const sub = (f.fechada ? 'fechada · ' : `em aberto, fecha ${+f.fecha.slice(8)}/${f.fecha.slice(5,7)} · `) + quando;
-    return catRow(`${f.card.apelido} · ${NOMES[f.card.pessoa]}`, brl(f.total), sub, f.fechada && dv<=3, ()=>openFatura(f));
+    return catRow(p ? f.card.apelido : `${f.card.apelido} · ${NOMES[f.card.pessoa]}`, brl(f.total), sub, f.fechada && dv<=3, ()=>openFatura(f));
   })));
   box.append(h('span',{class:'xs muted'},'Soma as compras feitas no cartão e as parcelas que caem em cada fatura. Não lance o pagamento da fatura como gasto: as compras já foram descontadas.'));
   return box;
@@ -1067,14 +1082,17 @@ function openNovo(existing, opts={}){
     const parcRow=h('div',null, h('div',{class:'line'}, h('div',{class:'lt'}, h('b',null,'Parcelas'), h('span',null,'Lança uma por mês até acabar')), h('div',{class:'stepper'}, minus, stepTxt, plus)), h('div',{style:'margin-top:10px;display:flex;justify-content:flex-end'}, modo), pv);
     const repRow=h('div',{class:'line'}, h('div',{class:'lt'}, h('b',null,'Repete todo mês'), h('span',null,'Vira um fixo, como uma assinatura')), switchCtl(d.repete, v=>d.repete=v, 'Repete todo mês'));
     const tipoSeg=segCtl([['gasto','Gasto'],['receita','Recebido']], d.tipo, v=>{ d.tipo=v; paintTipo(); });
-    const pessoaSeg=segCtl([['pedro','Pedro'],['rafa','Rafa']], d.pessoa, v=>{ d.pessoa=v; if(!catsOf(v).some(c=>c.id===d.categoriaId)){ d.categoriaId=null; d.categoriaNome=null; } if(d.pagamentoId && d.pagamentoId!=='dinheiro' && !cardsOf(v).some(c=>c.id===d.pagamentoId)){ d.pagamentoId=null; d.pagamentoNome=null; } cats.redraw(); pays.redraw(); paintEscopo(); drawShort(); fillSug(); }, 'seg sm');
+    const pessoaSeg=segCtl([['pedro','Pedro'],['rafa','Rafa']], d.pessoa, v=>{ d.pessoa=v; if(!d.conta && typeof contaSeg!=='undefined') contaSeg.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v))); if(!catsOf(v).some(c=>c.id===d.categoriaId)){ d.categoriaId=null; d.categoriaNome=null; } if(d.pagamentoId && d.pagamentoId!=='dinheiro' && !cardsOf(v).some(c=>c.id===d.pagamentoId)){ d.pagamentoId=null; d.pagamentoNome=null; } cats.redraw(); pays.redraw(); paintEscopo(); drawShort(); fillSug(); }, 'seg sm');
     const gastoOnly=[];
     const catRow=h('div',null, h('span',{class:'field-label'},'Categoria'), cats); gastoOnly.push(catRow);
     const escRow=h('div',{style:'display:flex;flex-direction:column;gap:6px'}, h('span',{class:'field-label',style:'margin:0'},'É da casa ou só seu?'), escBox, escHint); gastoOnly.push(escRow);
     const payRow=h('div',null, h('span',{class:'field-label'},'Pagou com'), pays); gastoOnly.push(payRow);
     const ondeLabel=h('span',{class:'field-label'},'Onde');
+    d.conta = d.conta || null;
+    const contaSeg=segCtl([['pedro','Pedro'],['rafa','Rafa']], d.conta||d.pessoa, v=>{ d.conta=v; }, 'seg sm');
+    const contaRow=h('div',null, h('span',{class:'field-label'},'Caiu na conta de'), contaSeg);
     const extraNote=h('p',{class:'hint'}, isEdit&&existing.fixoId ? 'Este recebimento veio de um fixo.' : 'Entra como extra. Salário fixo fica em Fixos.');
-    function paintTipo(){ gastoOnly.forEach(e=>e.hidden=d.tipo!=='gasto'); parcRow.hidden = d.tipo!=='gasto' || isEdit || !!opts.desejo; extraNote.hidden=d.tipo!=='receita'; ondeLabel.textContent = d.tipo==='gasto'?'Onde':'De onde veio'; onde.placeholder = d.tipo==='gasto'?'Ex.: Pão de Açúcar':'Ex.: Freela do site'; paintParc(); drawShort(); fillSug(); }
+    function paintTipo(){ gastoOnly.forEach(e=>e.hidden=d.tipo!=='gasto'); parcRow.hidden = d.tipo!=='gasto' || isEdit || !!opts.desejo; extraNote.hidden=d.tipo!=='receita'; contaRow.hidden=d.tipo!=='receita'; ondeLabel.textContent = d.tipo==='gasto'?'Onde':'De onde veio'; onde.placeholder = d.tipo==='gasto'?'Ex.: Pão de Açúcar':'Ex.: Freela do site'; paintParc(); drawShort(); fillSug(); }
     const save=h('button',{type:'submit',class:'primary'}, isEdit?'Salvar alterações':'Lançar');
     const form=h('form',{novalidate:true,style:'display:flex;flex-direction:column;gap:18px',onsubmit:async e=>{
       e.preventDefault(); err.textContent='';
@@ -1083,10 +1101,11 @@ function openNovo(existing, opts={}){
       if(d.tipo==='gasto' && !d.categoriaId){ err.textContent='Escolha uma categoria (ou crie uma em + Nova).'; return; }
       if(d.tipo==='receita' && !ondeV){ err.textContent='Diga de onde veio o dinheiro.'; onde.focus(); return; }
       const base={ tipo:d.tipo, pessoa:d.pessoa, onde:ondeV };
+      if(d.tipo==='receita' && (d.conta || !isEdit)) base.conta = d.conta || d.pessoa;
       if(d.tipo==='gasto'){ base.categoriaId=d.categoriaId; base.categoriaNome=d.categoriaNome||catName(d); if(d.pagamentoId){ base.pagamentoId=d.pagamentoId; base.pagamentoNome=d.pagamentoNome||payName(d); } if(d.escopoSet) base.escopo=d.escopoSet; }
       save.disabled=true;
       if(isEdit){
-        const keep={}; ['parcela','totalParcelas','grupoId','fixoId','fixoMes'].forEach(k=>{ if(existing[k]!=null) keep[k]=existing[k]; });
+        const keep={}; ['parcela','totalParcelas','grupoId','fixoId','fixoMes','conta'].forEach(k=>{ if(existing[k]!=null && base[k]==null) keep[k]=existing[k]; });
         if(d.tipo==='gasto' && existing.escopo && !d.escopoSet) delete base.escopo;
         await store.put('lancamentos', existing.id, {...base, ...keep, valor:v, data:dt, criadoEm:existing.criadoEm||Date.now()});
         toast('Lançamento atualizado');
@@ -1117,6 +1136,7 @@ function openNovo(existing, opts={}){
       h('div',{class:'amount'}, h('span',null,'R$'), valor),
       shortRow,
       h('div',null, h('span',{class:'field-label'},'De quem'), pessoaSeg),
+      contaRow,
       catRow,
       h('label',{style:'display:block'}, ondeLabel, onde), sug,
       escRow,
@@ -1369,29 +1389,29 @@ function openFatura(f){
 }
 
 /* ---- Recomeçar o saldo de um mês ---- */
-function openSaldo(ym){
-  const atual=S.saldos[ym];
-  const conta = atual ? atual.valor : saldoAntes(ym);
+function openSaldo(ym, p){
+  const key=saldoKey(ym,p), atual=S.saldos[key];
+  const conta = atual ? atual.valor : saldoAntes(ym,p);
   let sinal = conta<0 ? 'deve' : 'tem';
-  openSheet('Recomeçar em '+mesNome(ym), ()=>{
+  openSheet((p?'Recomeçar o saldo de '+NOMES[p]:'Recomeçar')+' em '+mesNome(ym), ()=>{
     const err=errBox();
     const valor=h('input',{inputmode:'decimal',placeholder:'0,00','aria-label':'Valor',value:atual?valIn(Math.abs(atual.valor)):'','data-autofocus':true});
     const out=[
-      h('p',{class:'hint'}, `A partir de ${mesNome(ym)}, o saldo dos meses anteriores deixa de contar. Digite quanto vocês têm de verdade no começo do mês. Nenhum lançamento é apagado.`),
-      h('div',{class:'card',style:'background:var(--bg);gap:4px'}, h('div',{class:'row num small'}, h('span',{class:'muted'}, atual?'Pela conta do app seria':'Hoje o app calcula'), h('span',null, signed(atual ? (()=>{ const k=S.saldos; const keep=k[ym]; delete k[ym]; const v=saldoAntes(ym); k[ym]=keep; return v; })() : conta)))),
-      segCtl([['tem','Sobrou'],['deve','Estamos devendo']], sinal, v=>sinal=v),
+      h('p',{class:'hint'}, `A partir de ${mesNome(ym)}, o saldo dos meses anteriores deixa de contar. ${p ? `Digite quanto ${p===S.me?'você tinha':NOMES[p]+' tinha'} de verdade no começo de ${mesNome(ym)}: o que está na conta do banco menos o que falta pagar dos cartões. Vale só para a aba ${NOMES[p]}; a aba Casa tem o seu próprio.` : 'Digite quanto vocês têm de verdade no começo do mês: o que está no banco menos o que falta pagar dos cartões.'} Nenhum lançamento é apagado.`),
+      h('div',{class:'card',style:'background:var(--bg);gap:4px'}, h('div',{class:'row num small'}, h('span',{class:'muted'}, atual?'Pela conta do app seria':'Hoje o app calcula'), h('span',null, signed(atual ? (()=>{ const k=S.saldos; const keep=k[key]; delete k[key]; const v=saldoAntes(ym,p); k[key]=keep; return v; })() : conta)))),
+      segCtl([['tem', p?'Tenho':'Sobrou'],['deve', p?'Estou devendo':'Estamos devendo']], sinal, v=>sinal=v),
       h('div',{class:'amount'}, h('span',null,'R$'), valor),
       err,
       h('button',{type:'button',class:'primary',onclick:()=>{
         const v=parseValor(valor.value);
         if(!(v>=0)){ err.textContent='Digite o valor (pode ser 0).'; valor.focus(); return; }
         const final = sinal==='deve' ? -v : v;
-        S.saldos[ym]={valor:final, criadoEm:Date.now()};
-        store.put('saldos', ym, {valor:final, criadoEm:Date.now()});
+        S.saldos[key]={valor:final, criadoEm:Date.now()};
+        store.put('saldos', key, {valor:final, criadoEm:Date.now()});
         closeSheet(); render(); toast(`${cap(mesNome(ym))} começa com ${signed(final)}`);
       }}, 'Recomeçar com este valor')
     ];
-    if(atual) out.push(h('button',{type:'button',class:'danger',onclick:()=>{ delete S.saldos[ym]; store.del('saldos', ym); closeSheet(); render(); toast('Voltou a somar os meses anteriores'); }}, 'Desfazer: voltar a somar os meses anteriores'));
+    if(atual) out.push(h('button',{type:'button',class:'danger',onclick:()=>{ delete S.saldos[key]; store.del('saldos', key); closeSheet(); render(); toast('Voltou a somar os meses anteriores'); }}, 'Desfazer: voltar a somar os meses anteriores'));
     return out;
   });
 }
