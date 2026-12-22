@@ -353,7 +353,7 @@ function icon(name, size=20, sw=2){ const s=document.createElementNS(SVGNS,'svg'
 const savedWho = lsGet('fin2.who');
 const savedView = lsGet('fin2.view');
 const S = {
-  lanc:[], cats:[], cards:[], plans:[], fixos:[], desejos:[], catTipo:{},
+  lanc:[], cats:[], cards:[], plans:[], fixos:[], desejos:[], catTipo:{}, saldos:{},
   view: ['resumo','lanc','analise','planos','fixos'].includes(savedView) ? savedView : 'resumo',
   who: ['pedro','rafa','casa'].includes(savedWho) ? savedWho : 'pedro',
   ym: curYM(), calDia: +today().slice(8), calModo: 'dia', filtro: 'todos',
@@ -378,6 +378,7 @@ function subscribe(){
       refresh();
     }, onDbErr));
   }
+  unsubs.push(onSnapshot(collection(fs,'saldos'), s=>{ const m={}; s.docs.forEach(d=>m[d.id]=d.data()); S.saldos=m; refresh(); }, onDbErr));
   unsubs.push(onSnapshot(collection(fs,'catTipo'), s=>{ const m={}; s.docs.forEach(d=>m[d.id]=d.data()); S.catTipo=m; refresh(); }, onDbErr));
 }
 function unsubscribe(){ unsubs.forEach(u=>u()); unsubs=[]; }
@@ -445,8 +446,11 @@ function mesesCompletos(){
   for(let m=first; m<cur; m=addYm(m,1)) if(doMes(m).length) out.push(m);
   return out.slice(-3);
 }
+/* A month can be "recomeçado": its starting balance is typed by hand and earlier months stop counting. Nothing is deleted. */
+const resetDe = ym => { const ks=Object.keys(S.saldos).filter(k=>k<=ym && S.saldos[k] && typeof S.saldos[k].valor==='number').sort(); return ks.length ? ks[ks.length-1] : null; };
 function saldoAntes(ym){
-  let s=0; const first=primeiroMes();
+  const r=resetDe(ym);
+  let s = r ? S.saldos[r].valor : 0; const first = r || primeiroMes();
   for(let m=first; m<ym; m=addYm(m,1)) for(const l of doMes(m)) s += l.tipo==='receita' ? l.valor : -l.valor;
   return Math.round(s*100)/100;
 }
@@ -660,11 +664,14 @@ function viewCasa(){
   const it=doMes(ym), totR=sum(it.filter(l=>l.tipo==='receita')), totG=sum(it.filter(isGasto)), carry=saldoAntes(ym), saldo=carry+totR-totG;
   out.push(h('section',{class:'card'},
     h('h2',{class:'h2'},'Saldo dos dois'),
-    h('div',{class:'row num small'}, h('span',{class:'muted'},'Saldo de '+mesNome(addYm(ym,-1))), h('span',{class:carry<0?'warn':''}, signed(carry))),
+    S.saldos[ym]
+      ? h('div',{class:'row num small'}, h('span',{class:'muted'},'Saldo inicial ', h('span',{class:'tag fx'},'recomeçado')), h('span',{class:carry<0?'warn':''}, signed(carry)))
+      : h('div',{class:'row num small'}, h('span',{class:'muted'},'Saldo de '+mesNome(addYm(ym,-1))), h('span',{class:carry<0?'warn':''}, signed(carry))),
     h('div',{class:'row num small'}, h('span',{class:'muted'},'Recebido no mês'), h('span',null,'+ '+brl(totR))),
     h('div',{class:'row num small'}, h('span',{class:'muted'},'Gasto no mês'), h('span',null,'− '+brl(totG))),
     h('div',{class:'sep'}),
-    h('div',{class:'row num'}, h('span',{style:'font-weight:500'}, past?'Saldo no fim do mês': ym===cur?'Saldo agora':'Saldo previsto'), h('b',{class:saldo>=0?'pos':'warn',style:'font-family:var(--display);font-weight:650;font-size:22px'}, (saldo<0?'− ':'')+brl(Math.abs(saldo))))));
+    h('div',{class:'row num'}, h('span',{style:'font-weight:500'}, past?'Saldo no fim do mês': ym===cur?'Saldo agora':'Saldo previsto'), h('b',{class:saldo>=0?'pos':'warn',style:'font-family:var(--display);font-weight:650;font-size:22px'}, (saldo<0?'− ':'')+brl(Math.abs(saldo)))),
+    h('button',{type:'button',class:'linkbtn small',style:'align-self:flex-start;padding:4px 0 0',onclick:()=>openSaldo(ym)}, S.saldos[ym] ? 'Mudar o saldo inicial' : 'Recomeçar o saldo em '+mesNome(ym))));
   const top=desejoTopo();
   if(ym===cur && top && top.cabe && (top.d.dono||'casa')==='casa') out.splice(3,0,alertDesejo(top.d));
   return out;
@@ -1215,6 +1222,34 @@ function openPlano(p){
   });
 }
 
+/* ---- Recomeçar o saldo de um mês ---- */
+function openSaldo(ym){
+  const atual=S.saldos[ym];
+  const conta = atual ? atual.valor : saldoAntes(ym);
+  let sinal = conta<0 ? 'deve' : 'tem';
+  openSheet('Recomeçar em '+mesNome(ym), ()=>{
+    const err=errBox();
+    const valor=h('input',{inputmode:'decimal',placeholder:'0,00','aria-label':'Valor',value:atual?valIn(Math.abs(atual.valor)):'','data-autofocus':true});
+    const out=[
+      h('p',{class:'hint'}, `A partir de ${mesNome(ym)}, o saldo dos meses anteriores deixa de contar. Digite quanto vocês têm de verdade no começo do mês. Nenhum lançamento é apagado.`),
+      h('div',{class:'card',style:'background:var(--bg);gap:4px'}, h('div',{class:'row num small'}, h('span',{class:'muted'}, atual?'Pela conta do app seria':'Hoje o app calcula'), h('span',null, signed(atual ? (()=>{ const k=S.saldos; const keep=k[ym]; delete k[ym]; const v=saldoAntes(ym); k[ym]=keep; return v; })() : conta)))),
+      segCtl([['tem','Sobrou'],['deve','Estamos devendo']], sinal, v=>sinal=v),
+      h('div',{class:'amount'}, h('span',null,'R$'), valor),
+      err,
+      h('button',{type:'button',class:'primary',onclick:()=>{
+        const v=parseValor(valor.value);
+        if(!(v>=0)){ err.textContent='Digite o valor (pode ser 0).'; valor.focus(); return; }
+        const final = sinal==='deve' ? -v : v;
+        S.saldos[ym]={valor:final, criadoEm:Date.now()};
+        store.put('saldos', ym, {valor:final, criadoEm:Date.now()});
+        closeSheet(); render(); toast(`${cap(mesNome(ym))} começa com ${signed(final)}`);
+      }}, 'Recomeçar com este valor')
+    ];
+    if(atual) out.push(h('button',{type:'button',class:'danger',onclick:()=>{ delete S.saldos[ym]; store.del('saldos', ym); closeSheet(); render(); toast('Voltou a somar os meses anteriores'); }}, 'Desfazer: voltar a somar os meses anteriores'));
+    return out;
+  });
+}
+
 /* ---- Ajustes: categorias, cartões, backup, conta ---- */
 const AJ={kind:'cats', pessoa:'pedro', pend:null};
 function openAjustes(){
@@ -1250,7 +1285,7 @@ async function baixarBackup(e){
   const btn=e.currentTarget; btn.disabled=true; btn.textContent='Preparando backup…';
   try{
     const out={app:'Cofrinho', exportadoEm:new Date().toISOString(), online:navigator.onLine, colecoes:{}};
-    for(const c of ['lancamentos','categorias','cartoes','planos','config','fixos','desejos','catTipo']){
+    for(const c of ['lancamentos','categorias','cartoes','planos','config','fixos','desejos','catTipo','saldos']){
       const snap=await getDocs(collection(fs,c)); out.colecoes[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
     }
     const nome='cofrinho-backup-'+today()+'.json';
@@ -1308,7 +1343,7 @@ function enter(u){
 }
 getRedirectResult(auth).catch(e=>{ $('loginErr').textContent=errMsg(e); });
 onAuthStateChanged(auth, u=>{
-  if(!u){ unsubscribe(); S.lanc=[]; S.cats=[]; S.cards=[]; S.plans=[]; S.fixos=[]; S.desejos=[]; S.catTipo={}; render(); showLogin(); return; }
+  if(!u){ unsubscribe(); S.lanc=[]; S.cats=[]; S.cards=[]; S.plans=[]; S.fixos=[]; S.desejos=[]; S.catTipo={}; S.saldos={}; render(); showLogin(); return; }
   const email=(u.email||'').toLowerCase();
   if(!PESSOAS[email]){ signOut(auth); showLogin(`A conta ${email} não tem acesso ao Cofrinho.`); return; }
   if(!u.emailVerified){ $('login').hidden=false; loginPane('verify'); $('verifyMsg').textContent=`Enviamos um link de confirmação para ${email}. Abra o e-mail, toque no link e volte aqui.`; return; }
