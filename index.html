@@ -480,18 +480,22 @@ function faturaDe(data, info){
 /* Card purchases made up to today, grouped into invoices not yet due */
 function faturasAPagar(){
   const hoje=today(), out={}, semData=new Set();
-  const itens=S.lanc.concat(fixosDoMes(curYM())).filter(l=>l.tipo==='gasto' && l.pagamentoId && l.pagamentoId!=='dinheiro' && l.data && l.data<=hoje);
+  /* Installments are saved on the month they fall in, so a later one can already be on the open invoice: count it too. */
+  const itens=S.lanc.concat(fixosDoMes(curYM())).filter(l=>l.tipo==='gasto' && l.pagamentoId && l.pagamentoId!=='dinheiro' && l.data && (l.data<=hoje || l.totalParcelas>1));
   for(const l of itens){
     const card=S.cards.find(c=>c.id===l.pagamentoId); if(!card) continue;
-    const info=cardInfo(card.id); if(!info){ semData.add(card.id); continue; }
+    const info=cardInfo(card.id); if(!info){ if(l.data<=hoje) semData.add(card.id); continue; }
     const f=faturaDe(l.data, info); if(f.vence<hoje) continue;
+    if(l.data>hoje && f.fecha>faturaDe(hoje, info).fecha) continue;
     const k=card.id+'|'+f.fecha;
     (out[k]=out[k]||{card, fecha:f.fecha, vence:f.vence, itens:[], total:0}).itens.push(l);
     out[k].total+=l.valor;
   }
   const lista=Object.values(out).sort((a,b)=>a.vence.localeCompare(b.vence) || a.card.apelido.localeCompare(b.card.apelido));
   lista.forEach(f=>f.fechada = f.fecha<=hoje);
-  return { lista, total:sum(lista,f=>f.total), semData:[...semData].map(id=>S.cards.find(c=>c.id===id)) };
+  /* For the bank line: only what the app has already subtracted (dated up to today) */
+  const descontado=sum(lista.flatMap(f=>f.itens).filter(l=>l.data<=hoje));
+  return { lista, total:sum(lista,f=>f.total), descontado, semData:[...semData].map(id=>S.cards.find(c=>c.id===id)) };
 }
 function saldoAteHoje(){
   const ym=curYM(), hoje=today();
@@ -920,14 +924,14 @@ function viewFixos(){
   return out;
 }
 function blocoHoje(saldoFim){
-  const hoje=saldoAteHoje(), fat=faturasAPagar(), banco=hoje+fat.total;
+  const hoje=saldoAteHoje(), fat=faturasAPagar(), banco=hoje+fat.descontado;
   const money=(v,big)=>h('b',{class:v>=0?'pos':'warn',style:big?'font-family:var(--display);font-weight:650;font-size:22px':'font-weight:600'}, (v<0?'− ':'')+brl(Math.abs(v)));
   return h('div',{style:'display:flex;flex-direction:column;gap:10px'},
     h('div',{class:'row num'}, h('span',{style:'font-weight:500'},'Saldo até hoje'), money(hoje,true)),
     h('div',{class:'row num small'}, h('span',{class:'muted'},'Previsto no fim do mês'), h('span',null, signed(saldoFim))),
     h('div',{style:'background:var(--bg);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;margin-top:4px'},
       h('div',{class:'row num'}, h('span',{style:'font-weight:500'},'Na conta do banco deveria ter'), h('b',{style:'font-weight:650;font-size:17px'}, (banco<0?'− ':'')+brl(Math.abs(banco)))),
-      h('span',{class:'xs muted'}, fat.total>0 ? `Saldo até hoje + ${brl0(fat.total)} das faturas que ainda não foram pagas. Se o banco mostrar outro valor, falta lançar ou corrigir algo.` : 'Igual ao saldo até hoje: não há fatura de cartão para pagar. Se o banco mostrar outro valor, falta lançar ou corrigir algo.'),
+      h('span',{class:'xs muted'}, fat.descontado>0 ? `Saldo até hoje + ${brl0(fat.descontado)} das faturas que ainda não foram pagas. Se o banco mostrar outro valor, falta lançar ou corrigir algo.` : 'Igual ao saldo até hoje: não há fatura de cartão para pagar. Se o banco mostrar outro valor, falta lançar ou corrigir algo.'),
       fat.semData.length>0 && h('span',{class:'xs warn'}, `Sem datas: ${fat.semData.map(c=>c.apelido).join(', ')}. Coloque fechamento e vencimento em Ajustes › Cartões para essas compras entrarem na conta.`)));
 }
 function quadroFaturas(){
@@ -944,7 +948,7 @@ function quadroFaturas(){
     const sub = (f.fechada ? 'fechada · ' : `em aberto, fecha ${+f.fecha.slice(8)}/${f.fecha.slice(5,7)} · `) + quando;
     return catRow(`${f.card.apelido} · ${NOMES[f.card.pessoa]}`, brl(f.total), sub, f.fechada && dv<=3, ()=>openFatura(f));
   })));
-  box.append(h('span',{class:'xs muted'},'Soma as compras lançadas no cartão até hoje. Não lance o pagamento da fatura como gasto: as compras já foram descontadas.'));
+  box.append(h('span',{class:'xs muted'},'Soma as compras feitas no cartão e as parcelas que caem em cada fatura. Não lance o pagamento da fatura como gasto: as compras já foram descontadas.'));
   return box;
 }
 function catRow(nome, valor, sub, warn, onclick){
@@ -1358,7 +1362,7 @@ function openFatura(f){
     const its=[...f.itens].sort((a,b)=>b.data.localeCompare(a.data));
     return [
       h('div',{class:'row num'}, h('span',{class:'muted small'}, `${f.fechada?'Fechada':'Em aberto'} · fecha ${+f.fecha.slice(8)}/${f.fecha.slice(5,7)} · vence ${+f.vence.slice(8)}/${f.vence.slice(5,7)}`), h('b',{style:'font-family:var(--display);font-size:22px;font-weight:650'}, brl(f.total))),
-      h('span',{class:'xs muted',style:'margin-top:-12px'}, `${its.length} ${its.length===1?'compra lançada':'compras lançadas'}. Compare com a fatura do banco para achar o que falta.`),
+      h('span',{class:'xs muted',style:'margin-top:-12px'}, `${its.length} ${its.length===1?'item':'itens'}, contando as parcelas que caem nesta fatura. Compare com a fatura do banco para achar o que falta.`),
       h('div',{class:'group'}, its.map(l=>{ const row=entryRow(l,{dia:true}); row.addEventListener('click',()=>closeSheet(),{capture:true}); return row; }))
     ];
   });
