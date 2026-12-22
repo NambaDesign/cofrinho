@@ -540,14 +540,17 @@ function resumoPessoa(p, ym){
   const fixoRec=sum(recs.filter(l=>l.fixoId)), extraRec=rec-fixoRec;
   const total=rec+recOutro, share= total>0 ? rec/total : 0.5;
   const casa=previsao(filtroCasa, ym);
-  const casaBase = ym<curYM() ? casa.real : Math.max(casa.real, casa.prev);
+  /* What is free uses only what is already in the month (entries, installments and fixed items of the month),
+     never the forecast; the forecast only feeds the warning and the wish list. */
+  const casaBase = casa.real;
   const parte=casaBase*share;
+  const partePrev = (ym<curYM() ? casa.real : Math.max(casa.real, casa.prev))*share;
   const pess=previsao(filtroPessoal(p), ym);
   const pessoais=pess.real;
   const livreTotal=rec-parte;
   const livre=livreTotal-pessoais;
-  const sobraPrev=livreTotal-Math.max(pess.real, pess.prev);
-  return { rec, fixoRec, extraRec, recOutro, share, casa, casaBase, parte, pessoais, pess, livreTotal, livre, sobraPrev };
+  const sobraPrev=rec-partePrev-Math.max(pess.real, pess.prev);
+  return { rec, fixoRec, extraRec, recOutro, share, casa, casaBase, parte, partePrev, pessoais, pess, livreTotal, livre, sobraPrev };
 }
 
 /* Planned goals (metas com data) */
@@ -662,11 +665,12 @@ function viewPessoa(p){
     h('div',{class:'row num'}, h('span',{class:'muted'},'Recebido no mês'), h('b',null, brl(r.rec))),
     r.fixoRec>0 ? chips : null,
     h('div',{class:'row num'}, h('span',{class:'muted'},'Sua parte na casa ', h('span',{class:'faint'},`(${Math.round(r.share*100)}%)`)), h('b',null,'− '+brl(r.parte))),
-    h('div',{class:'row num'}, h('span',{class:'muted'},'Gastos pessoais'+(past?'':' até hoje')), h('b',null,'− '+brl(r.pessoais))),
+    h('div',{class:'row num'}, h('span',{class:'muted'},'Seus gastos pessoais'), h('b',null,'− '+brl(r.pessoais))),
     h('div',{class:'sep'}),
     h('div',{class:'row num'}, h('span',{style:'font-weight:500'}, past?'Sobrou':'Livre agora'), h('b',{class: r.livre>=0?'pos':'warn',style:'font-weight:650'}, brl(r.livre))),
-    !past && h('div',{class:'row num small muted'}, h('span',null,'Previsão no fim do mês'), h('span',null, (r.sobraPrev>=0?'sobra ~ ':'falta ~ ')+brl0(Math.abs(r.sobraPrev)))),
-    !past && r.casa.prev>r.casa.real && h('span',{class:'xs faint'}, `Sua parte usa a previsão da casa (${brl0(r.casa.prev)}), não só o que já foi gasto.`));
+    h('span',{class:'xs faint'}, `Sua parte é ${Math.round(r.share*100)}% do que já está lançado na casa em ${mesNome(ym)}, incluindo fixos e parcelas do mês. Diminui conforme a casa gasta.`),
+    !past && r.casa.temMedia && r.sobraPrev<0 && h('div',{class:'alert amber',style:'padding:10px 12px;gap:10px;border-radius:12px'}, h('span',{style:'color:var(--warn);flex:none;display:grid'}, icon('alert',18)),
+      h('span',{class:'xs',style:'color:#FFCB6B'}, `Atenção: se a casa e os seus gastos seguirem a média dos últimos meses, pode faltar ~${brl0(-r.sobraPrev)} no fim do mês. É só uma estimativa.`)));
   const out=[...headerResumo(), hero, conta];
   const top=desejoTopo();
   if(!past && ym===curYM() && top && top.cabe && (top.d.dono===p)) out.push(alertDesejo(top.d));
