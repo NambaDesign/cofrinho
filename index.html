@@ -812,12 +812,13 @@ function viewAnalise(){
     nota && h('span',{style:'font-size:14px;margin-top:4px'}, nota)));
   out.push(h('section',{class:'group',style:'gap:14px'},
     h('div',{class:'row'}, h('h2',{class:'h2'},'Por categoria'), medFull && h('span',{class:'xs muted'}, isCur ? 'vs. média até o dia '+ateDia : 'vs. média de '+mesesRef)),
-    cats.length ? cats.map(c=>{ const w=Math.min(Math.abs(c.p),50)*2+'%';
-      return h('div',{style:'display:flex;flex-direction:column;gap:6px'},
-        h('div',{class:'row num',style:'font-size:14px'}, h('span',{style:'font-weight:500'}, c.nome),
-          h('span',{class:'nowrap'}, h('b',{style:'font-weight:600'}, brl0(c.a)), medFull && h('span',{class:'faint xs'},' média '+brl0(c.m)), medFull && h('b',{class:pctCls(c.p),style:'display:inline-block;min-width:44px;text-align:right'}, ' '+pctTxt(c.p)))),
-        medFull && h('div',{class:'div2'}, h('div',null, h('div',{style:`width:${c.p<0?w:'0%'};background:var(--pos)`})), h('span'), h('div',null, h('div',{style:`width:${c.p>0?w:'0%'};background:#F07A2E`}))));
-    }) : h('p',{class:'empty'},'Nenhum gasto neste mês.'),
+    cats.length ? h('div',{class:'catlist'}, cats.map(c=>{ const w=Math.min(Math.abs(c.p),50)*2+'%';
+      return h('button',{type:'button',class:'catrow',style:'flex-direction:column;align-items:stretch;gap:8px',onclick:()=>openAnaliseCat(c.k, c.nome, filt, ym, NOMES[S.who])},
+        h('div',{class:'row num',style:'align-items:center'}, h('b',{style:'font-weight:500;font-size:15px'}, c.nome),
+          h('span',{style:'display:flex;align-items:center;gap:6px;color:var(--faint)'}, h('b',{style:'font-weight:600;font-size:15px;color:var(--ink)'}, brl0(c.a)), icon('chevR',16))),
+        medFull && h('div',{class:'row num small',style:'margin-top:-4px'}, h('span',{class:'muted'}, 'média '+brl0(c.m)), h('b',{class:pctCls(c.p),style:'font-weight:600;padding-right:22px'}, c.m>0 ? pctTxt(c.p) : 'novo')),
+        medFull && h('div',{class:'div2',style:'height:4px'}, h('div',null, h('div',{style:`width:${c.p<0?w:'0%'};background:var(--pos)`})), h('span'), h('div',null, h('div',{style:`width:${c.p>0?w:'0%'};background:#F07A2E`}))));
+    })) : h('p',{class:'empty'},'Nenhum gasto neste mês.'),
     medFull && cats.length && h('div',{class:'row xs muted'}, h('span',null,'← gastou menos'), h('span',null,'gastou mais →'))));
   const meses=[]; for(let i=5;i>=0;i--){ const m=addYm(ym,-i); meses.push({m, v:sum(doMes(m).filter(filt))}); }
   const max=Math.max(1,...meses.map(x=>x.v)); const temHist=meses.some(x=>x.v>0);
@@ -1340,6 +1341,50 @@ function openCategoria(key, nome, filt, ym, quem){
     ];
   });
 }
+/* ---- Análise de uma categoria: história inteira ---- */
+function openAnaliseCat(key, nome, filt, ym, quem){
+  const f = l => filt(l) && catKey(l)===key;
+  const cur=curYM(), first=primeiroMes(), last = ym>cur ? ym : cur;
+  const meses=[]; for(let m=first; m<=last; m=addYm(m,1)) meses.push({m, v:sum(doMes(m).filter(f))});
+  const ini=meses.findIndex(x=>x.v>0); const hist = ini<0 ? meses.slice(-1) : meses.slice(ini);
+  const atual=sum(doMes(ym).filter(f)), ant=sum(doMes(addYm(ym,-1)).filter(f));
+  const isCur=ym===cur, dia=+today().slice(8);
+  const med=media(f, ()=>'x'), medP = isCur ? media(f, ()=>'x', dia) : med;
+  const completos=hist.filter(x=>x.m<cur && x.v>0);
+  const maior=completos.reduce((a,b)=>!a||b.v>a.v?b:a,null), menor=completos.reduce((a,b)=>!a||b.v<a.v?b:a,null);
+  const pct=(a,b)=> b>0 ? Math.round((a-b)/b*100) : null;
+  const pM = medP && medP.total>0 ? pct(atual, medP.total) : null;
+  const its=doMes(ym).filter(f).sort((a,b)=>b.data.localeCompare(a.data));
+  const onde={}; its.forEach(l=>{ const k=(l.onde||'sem nome').trim(); onde[k]=(onde[k]||0)+l.valor; });
+  const topOnde=Object.entries(onde).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  openSheet(nome, ()=>{
+    const max=Math.max(1,...hist.map(x=>x.v)), avg=med?med.total:0, H=120;
+    const bars=h('div',{style:`display:flex;gap:6px;align-items:flex-end;height:${H+38}px;overflow-x:auto;padding-bottom:2px;position:relative`});
+    hist.forEach(x=>bars.append(h('div',{style:'flex:1 0 38px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;height:100%'},
+      h('span',{class:'num xs muted nowrap',style:'font-size:10.5px'}, x.v ? (x.v>=1000?(x.v/1000).toFixed(1).replace('.',',')+' mil':Math.round(x.v)) : ''),
+      h('div',{style:`width:100%;border-radius:6px 6px 2px 2px;min-height:3px;height:${Math.round(x.v/max*H)}px;background:${x.m===ym?'var(--pink)':'var(--accent)'};opacity:${x.m===ym||x.m<cur?1:.45}`}),
+      h('span',{class:'xs',style:`color:${x.m===ym?'var(--ink)':'var(--muted)'};font-weight:${x.m===ym?650:400}`}, mesCurto(x.m)+(x.m.slice(5)==='01'||x===hist[0]?' '+x.m.slice(2,4):'')))));
+    if(avg>0) bars.append(h('div',{'aria-hidden':'true',style:`position:absolute;left:0;right:0;bottom:${Math.round(avg/max*H)+20}px;border-top:1.5px dashed rgba(245,245,245,.45);pointer-events:none`}));
+    setTimeout(()=>{ bars.scrollLeft=bars.scrollWidth; },0);
+    const stat=(label,val,cls)=>h('div',{style:'background:var(--bg);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:3px;min-width:0'}, h('span',{class:'xs muted'},label), h('b',{class:'num '+(cls||''),style:'font-weight:650;font-size:17px;white-space:nowrap'}, val));
+    const pA=pct(atual,ant);
+    return [
+      h('span',{class:'small muted',style:'margin-top:-10px'}, `${quem} · ${cap(mesNome(ym))}${isCur?' até hoje':''}`),
+      h('div',{style:'display:flex;align-items:baseline;gap:10px'}, h('span',{class:'mid num'}, brl0(atual)), pM!=null && h('b',{class:'num '+(pM>0?'warn':pM<0?'pos':'muted')}, (pM>0?'+':pM<0?'−':'')+Math.abs(pM)+'%')),
+      h('span',{class:'small muted',style:'margin-top:-12px'}, !med ? 'A comparação aparece depois do primeiro mês completo.' : pM==null ? `Média dos últimos meses: ${brl0(med.total)}.` : `${Math.abs(pM)}% ${pM>0?'acima':pM<0?'abaixo':'igual'} da média${isCur?' no mesmo ponto do mês':''} (${brl0(medP.total)}). Média do mês inteiro: ${brl0(med.total)}.`),
+      h('div',{style:'display:flex;flex-direction:column;gap:8px'}, h('div',{class:'row'}, h('h4',{class:'h2'},'Todos os meses'), avg>0 && h('span',{class:'xs muted'},'tracejado = média')), bars),
+      h('div',{style:'display:grid;grid-template-columns:1fr 1fr;gap:8px'},
+        stat('Mês passado', brl0(ant)),
+        stat(`Variação vs. ${mesCurto(addYm(ym,-1))}`, pA==null?'—':(pA>0?'+':pA<0?'−':'')+Math.abs(pA)+'%', pA>0?'warn':pA<0?'pos':''),
+        stat('Maior mês', maior?`${brl0(maior.v)} · ${mesCurto(maior.m)}`:'—'),
+        stat('Menor mês', menor?`${brl0(menor.v)} · ${mesCurto(menor.m)}`:'—')),
+      topOnde.length>1 && h('div',{style:'display:flex;flex-direction:column;gap:4px'}, h('h4',{class:'h2',style:'margin-bottom:4px'},'Onde mais gastou'), topOnde.map(([o,v])=>h('div',{class:'row num small'}, h('span',null,o), h('b',{style:'font-weight:600'}, brl(v))))),
+      h('div',{style:'display:flex;flex-direction:column;gap:6px'}, h('h4',{class:'h2'}, `Lançamentos de ${mesNome(ym)}`),
+        its.length ? its.map(l=>{ const row=entryRow(l,{dia:true}); row.addEventListener('click',()=>closeSheet(),{capture:true}); return row; }) : h('p',{class:'empty'},'Nada neste mês.'))
+    ];
+  });
+}
+
 /* ---- Filtro de categoria em Lançamentos ---- */
 function openFiltroCat(){
   openSheet('Filtrar por categoria', ()=>{
